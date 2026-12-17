@@ -1,4 +1,8 @@
+
 import sqlite3
+import urllib.request
+import json
+import tempfile
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -14,17 +18,67 @@ st.set_page_config(
 
 DATABASE = Path(__file__).parent / "database.sqlite"
 
+GITHUB_RELEASE_API = (
+    "https://api.github.com/repos/"
+    "Moroko-Yaroslav/Individual_task_streamlit/"
+    "releases/tags/v1.0"
+)
+
+
+def get_database_path():
+    """Отримання бази даних локально або з GitHub Release."""
+
+    if DATABASE.exists():
+        return DATABASE
+
+    request = urllib.request.Request(
+        GITHUB_RELEASE_API,
+        headers={"User-Agent": "Streamlit-App"}
+    )
+
+    with urllib.request.urlopen(request, timeout=30) as response:
+        release = json.loads(response.read().decode("utf-8"))
+
+    asset = next(
+        (
+            item for item in release["assets"]
+            if item["name"].lower().endswith(
+                (".sqlite", ".sqlite3", ".db")
+            )
+        ),
+        None
+    )
+
+    if asset is None:
+        raise FileNotFoundError(
+            "SQLite-файл не знайдено в GitHub Release v1.0."
+        )
+
+    download_request = urllib.request.Request(
+        asset["browser_download_url"],
+        headers={"User-Agent": "Streamlit-App"}
+    )
+
+    with urllib.request.urlopen(
+        download_request,
+        timeout=120
+    ) as response:
+        database_data = response.read()
+
+    database_path = (
+        Path(tempfile.gettempdir()) / "database.sqlite"
+    )
+
+    database_path.write_bytes(database_data)
+
+    return database_path
+
 
 @st.cache_data
 def load_data():
     """Завантаження та базова перевірка даних із SQLite."""
-    if not DATABASE.exists():
-        raise FileNotFoundError(
-            "Файл database.sqlite не знайдено. "
-            "Помістіть його в одну папку з app.py."
-        )
 
-    with sqlite3.connect(DATABASE) as connection:
+    with sqlite3.connect(get_database_path()) as connection:
         data = pd.read_sql_query(
             "SELECT * FROM NationalNames",
             connection
@@ -56,8 +110,14 @@ def load_data():
 # Завантаження бази даних
 try:
     df = load_data()
-except (sqlite3.Error, pd.errors.DatabaseError,
-        FileNotFoundError, ValueError) as error:
+except (
+    sqlite3.Error,
+    pd.errors.DatabaseError,
+    FileNotFoundError,
+    ValueError,
+    urllib.error.URLError,
+    TimeoutError
+) as error:
     st.error(f"Не вдалося завантажити дані: {error}")
     st.stop()
 
