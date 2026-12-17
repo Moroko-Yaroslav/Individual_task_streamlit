@@ -1,8 +1,8 @@
 
 import sqlite3
-from pathlib import Path
 import urllib.request
 import tempfile
+from pathlib import Path
 
 import matplotlib.pyplot as plt
 import pandas as pd
@@ -17,15 +17,6 @@ st.set_page_config(
 
 DATABASE = Path(__file__).parent / "database.sqlite"
 
-GITHUB_RELEASE_API = (
-    "https://api.github.com/repos/"
-    "Moroko-Yaroslav/Individual_task_streamlit/"
-    "releases/tags/v1.0"
-)
-
-
-DATABASE = Path(__file__).parent / "database.sqlite"
-
 DATABASE_URL = (
     "https://github.com/Moroko-Yaroslav/"
     "Individual_task_streamlit/releases/download/"
@@ -33,38 +24,66 @@ DATABASE_URL = (
 )
 
 
-@st.cache_resource
 def get_database_path():
+    """Завантаження SQLite з GitHub Release."""
+
     if DATABASE.exists():
         return DATABASE
 
-    database_path = Path(tempfile.gettempdir()) / "database.sqlite"
+    database_path = (
+        Path(tempfile.gettempdir()) / "database.sqlite"
+    )
 
-    if database_path.exists():
+    if database_path.exists() and database_path.stat().st_size > 0:
         return database_path
 
-    try:
-        request = urllib.request.Request(
-            DATABASE_URL,
-            headers={"User-Agent": "Mozilla/5.0"}
-        )
+    request = urllib.request.Request(
+        DATABASE_URL,
+        headers={"User-Agent": "Streamlit-App"}
+    )
 
-        with urllib.request.urlopen(request, timeout=60) as response:
-            database_path.write_bytes(response.read())
+    with urllib.request.urlopen(request, timeout=120) as response:
+        database_data = response.read()
 
-        return database_path
+    if not database_data:
+        raise ValueError("Завантажений файл бази даних порожній.")
 
-    except Exception as error:
-        st.error(f"Не вдалося завантажити базу даних: {error}")
-        st.stop()
+    database_path.write_bytes(database_data)
+
+    return database_path
 
 
 @st.cache_data
-with sqlite3.connect(get_database_path()) as connection:
-    df = pd.read_sql_query(
-        "SELECT Name, Year, Gender, Count FROM NationalNames",
-        connection
+def load_data():
+    """Завантаження та базова перевірка даних із SQLite."""
+
+    with sqlite3.connect(get_database_path()) as connection:
+        data = pd.read_sql_query(
+            "SELECT * FROM NationalNames",
+            connection
+        )
+
+    required_columns = {"Name", "Year", "Gender", "Count"}
+    missing_columns = required_columns - set(data.columns)
+
+    if missing_columns:
+        raise ValueError(
+            "У таблиці NationalNames відсутні стовпці: "
+            + ", ".join(sorted(missing_columns))
+        )
+
+    data["Year"] = pd.to_numeric(data["Year"], errors="coerce")
+    data["Count"] = pd.to_numeric(data["Count"], errors="coerce")
+    data = data.dropna(
+        subset=["Name", "Year", "Gender", "Count"]
     )
+
+    data["Name"] = data["Name"].astype(str)
+    data["Gender"] = data["Gender"].astype(str)
+    data["Year"] = data["Year"].astype(int)
+    data["Count"] = data["Count"].astype(int)
+
+    return data
 
 
 # Завантаження бази даних
